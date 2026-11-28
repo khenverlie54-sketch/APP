@@ -1,0 +1,11 @@
+{
+  "name": "pesocount",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline PWA for multiple Philippine banknote detection and total amount announcement.",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node tests/test.mjs"
+  }
+}

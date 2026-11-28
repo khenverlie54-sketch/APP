@@ -1,0 +1,13 @@
+# Example Ultralytics data.yaml. The class order MUST match model/labels.json.
+path: /content/dataset
+train: train/images
+val: valid/images
+test: test/images
+
+names:
+  0: php20
+  1: php50
+  2: php100
+  3: php200
+  4: php500
+  5: php1000

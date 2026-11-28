@@ -1,0 +1,39 @@
+{
+  "classes": [
+    {
+      "name": "1000_Pesos",
+      "value": 1000,
+      "type": "bill"
+    },
+    {
+      "name": "100_Pesos",
+      "value": 100,
+      "type": "bill"
+    },
+    {
+      "name": "200_Pesos",
+      "value": 200,
+      "type": "bill"
+    },
+    {
+      "name": "20_Pesos",
+      "value": 20,
+      "type": "bill"
+    },
+    {
+      "name": "500_Pesos",
+      "value": 500,
+      "type": "bill"
+    },
+    {
+      "name": "50_Pesos",
+      "value": 50,
+      "type": "bill"
+    },
+    {
+      "name": "Polymer_1000_Pesos",
+      "value": 1000,
+      "type": "bill"
+    }
+  ]
+}

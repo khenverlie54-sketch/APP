@@ -1,0 +1,341 @@
+/* PesoCount interface.
+   Quiet, tonal, Material-style surfaces. The one loud thing is the amount.
+   All sizes flex with the screen: phone portrait, phone landscape, tablet, desktop. */
+
+:root {
+  color-scheme: light dark;
+
+  --bg: #f8f9fa;
+  --surface: #ffffff;
+  --surface-2: #f1f3f4;
+  --surface-3: #e8eaed;
+  --outline: #dadce0;
+  --outline-strong: #80868b;
+
+  --text: #202124;
+  --text-2: #5f6368;
+
+  --primary: #1a73e8;
+  --on-primary: #ffffff;
+  --primary-c: #e8f0fe;
+  --on-primary-c: #174ea6;
+  --focus: #1a73e8;
+
+  --ok: #188038;
+  --warn-c: #fef7e0;
+  --on-warn-c: #6b3f00;
+
+  --font: "Google Sans", "Product Sans", Roboto, "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --r-xl: 28px;
+  --r-lg: 20px;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131314;
+    --surface: #1e1f20;
+    --surface-2: #282a2c;
+    --surface-3: #333537;
+    --outline: #444746;
+    --outline-strong: #8e918f;
+    --text: #e3e3e3;
+    --text-2: #c4c7c5;
+    --primary: #8ab4f8;
+    --on-primary: #062e6f;
+    --primary-c: #0842a0;
+    --on-primary-c: #d3e3fd;
+    --focus: #8ab4f8;
+    --ok: #81c995;
+    --warn-c: #3d2f00;
+    --on-warn-c: #fdd663;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #131314;
+  --surface: #1e1f20;
+  --surface-2: #282a2c;
+  --surface-3: #333537;
+  --outline: #444746;
+  --outline-strong: #8e918f;
+  --text: #e3e3e3;
+  --text-2: #c4c7c5;
+  --primary: #8ab4f8;
+  --on-primary: #062e6f;
+  --primary-c: #0842a0;
+  --on-primary-c: #d3e3fd;
+  --focus: #8ab4f8;
+  --ok: #81c995;
+  --warn-c: #3d2f00;
+  --on-warn-c: #fdd663;
+}
+
+@media (prefers-contrast: more) {
+  :root { --outline: var(--outline-strong); --text-2: var(--text); }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+[hidden] { display: none !important; }
+
+svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+button, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+/* ---------- Buttons ---------- */
+.btn {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  width: 100%; min-height: 56px; padding: 0 24px;
+  border-radius: 999px; font-weight: 500; font-size: 1.05rem;
+  transition: background-color 0.2s var(--ease), transform 0.1s var(--ease);
+}
+.btn:active { transform: scale(0.985); }
+.btn-primary { background: var(--primary); color: var(--on-primary); min-height: 72px; font-size: 1.3rem; }
+.btn-tonal { background: var(--primary-c); color: var(--on-primary-c); }
+.btn-outline { background: transparent; border: 1px solid var(--outline-strong); }
+.btn-primary:hover { filter: brightness(1.06); }
+.btn-tonal:hover, .btn-outline:hover { background: var(--surface-3); }
+
+.icon-btn {
+  width: 48px; height: 48px; border-radius: 50%;
+  display: grid; place-items: center; color: var(--text-2);
+  transition: background-color 0.2s var(--ease);
+}
+.icon-btn:hover { background: var(--surface-3); }
+
+.chip {
+  min-width: 48px; min-height: 40px; padding: 0 16px; border-radius: 999px;
+  border: 1px solid var(--outline-strong); font-weight: 500; letter-spacing: 0.02em;
+  transition: background-color 0.2s var(--ease);
+}
+.chip:hover { background: var(--surface-3); }
+
+.logo {
+  display: grid; place-items: center; flex: none;
+  width: 36px; height: 36px; border-radius: 50%;
+  background: var(--primary-c); color: var(--on-primary-c);
+  font-weight: 600; font-size: 1.15rem;
+}
+.logo-lg { width: 88px; height: 88px; font-size: 2.6rem; }
+
+/* ---------- Start screen ---------- */
+.start {
+  min-height: 100dvh; max-width: 440px; margin: 0 auto;
+  padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 20px; text-align: center;
+}
+.start h1 { margin: 0; font-size: clamp(2.2rem, 8vw, 3rem); font-weight: 500; letter-spacing: -0.01em; }
+.lead { margin: 0; font-size: 1.25rem; line-height: 1.45; color: var(--text-2); max-width: 28ch; }
+.start .btn { margin-top: 8px; }
+.tips {
+  list-style: none; margin: 4px 0 0; padding: 18px 20px; width: 100%;
+  background: var(--surface); border: 1px solid var(--outline); border-radius: var(--r-lg);
+  display: grid; gap: 12px; text-align: left; font-size: 1rem; line-height: 1.4;
+}
+.tips li { padding-left: 22px; position: relative; }
+.tips li::before {
+  content: ""; position: absolute; left: 0; top: 0.5em; width: 8px; height: 8px;
+  border-radius: 50%; background: var(--primary);
+}
+.note { margin: 0; font-size: 0.9rem; line-height: 1.4; color: var(--text-2); }
+
+/* ---------- App shell ---------- */
+.app {
+  height: 100vh; height: 100dvh;
+  display: flex; flex-direction: column;
+  max-width: 1200px; margin: 0 auto;
+  padding-top: env(safe-area-inset-top);
+}
+.appbar {
+  display: flex; align-items: center; justify-content: space-between;
+  min-height: 64px; padding: 0 8px 0 16px; flex: none;
+}
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-name { font-size: 1.3rem; font-weight: 500; }
+.appbar-actions { display: flex; align-items: center; gap: 4px; }
+
+.banner {
+  margin: 0 12px 8px; padding: 10px 16px; flex: none;
+  border-radius: var(--r-lg); background: var(--warn-c); color: var(--on-warn-c);
+  font-size: 0.95rem; line-height: 1.35;
+}
+
+.layout {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 0 12px max(12px, env(safe-area-inset-bottom));
+}
+
+/* Camera. JS sizes .frame to the video's aspect ratio so detection boxes line up exactly. */
+.stage { flex: 1 1 0; min-height: 0; display: grid; place-items: center; overflow: hidden; }
+.frame {
+  position: relative; overflow: hidden; background: #000;
+  border-radius: var(--r-xl);
+  outline: 1px solid var(--outline); outline-offset: -1px;
+}
+.frame video, .frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.frame video { object-fit: fill; }
+.frame canvas { pointer-events: none; }
+
+.viewfinder {
+  --c: rgba(255, 255, 255, 0.9);
+  position: absolute; inset: 14px; pointer-events: none; opacity: 0.75;
+  background:
+    linear-gradient(var(--c), var(--c)) top left / 20px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) top left / 3px 20px no-repeat,
+    linear-gradient(var(--c), var(--c)) top right / 20px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) top right / 3px 20px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom left / 20px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom left / 3px 20px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom right / 20px 3px no-repeat,
+    linear-gradient(var(--c), var(--c)) bottom right / 3px 20px no-repeat;
+}
+.meta-pill {
+  position: absolute; left: 50%; top: 14px; transform: translateX(-50%);
+  max-width: calc(100% - 72px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 500;
+  background: rgba(32, 33, 36, 0.72); color: #fff;
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.meta-pill:empty { display: none; }
+
+/* Result */
+.panel { flex: none; display: flex; flex-direction: column; gap: 12px; }
+.result {
+  background: var(--surface); border: 1px solid var(--outline);
+  border-radius: var(--r-xl); padding: clamp(14px, 3vh, 28px) 20px;
+  text-align: center;
+  transition: background-color 0.25s var(--ease), border-color 0.25s var(--ease);
+}
+.result:has(.message.guide) { background: var(--warn-c); border-color: transparent; }
+
+.total {
+  font-size: clamp(3rem, 7vw + 1rem, 6rem);
+  font-weight: 500; line-height: 1; letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums; color: var(--ok);
+}
+.total.idle { color: var(--outline-strong); font-weight: 400; }
+.total .cur { font-size: 0.5em; font-weight: 400; vertical-align: 0.6em; margin-right: 0.08em; }
+
+.message {
+  margin-top: 8px; min-height: 2.8em;
+  font-size: clamp(1.05rem, 1.2vw + 0.8rem, 1.4rem); line-height: 1.4;
+  display: grid; place-items: center;
+}
+.message.guide { color: var(--on-warn-c); }
+
+.controls { display: grid; gap: 12px; }
+.row { display: flex; gap: 12px; }
+.row > .btn { flex: 1; }
+
+/* ---------- Settings sheet ---------- */
+.settings {
+  width: min(92vw, 480px); max-height: 90dvh; padding: 0; overflow: auto;
+  background: var(--surface); color: var(--text);
+  border: 0; border-radius: var(--r-xl);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+}
+.settings::backdrop { background: rgba(32, 33, 36, 0.55); }
+.sheet { padding: 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.sheet > * { min-width: 0; }
+.sheet h2 { margin: 0 0 12px; font-size: 1.5rem; font-weight: 500; }
+.field { display: grid; gap: 6px; margin-bottom: 12px; font-weight: 500; }
+.field select {
+  width: 100%; min-width: 0; min-height: 52px; padding: 0 14px; border-radius: 14px;
+  background: var(--surface-2); border: 1px solid var(--outline); color: var(--text);
+}
+.switch {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  min-height: 56px; padding: 8px 0;
+}
+.switch input {
+  appearance: none; -webkit-appearance: none; flex: none; position: relative; cursor: pointer;
+  width: 52px; height: 32px; border-radius: 16px; margin: 0;
+  background: var(--surface-3); border: 2px solid var(--outline-strong);
+  transition: background-color 0.2s var(--ease), border-color 0.2s var(--ease);
+}
+.switch input::after {
+  content: ""; position: absolute; top: 50%; left: 5px; width: 14px; height: 14px; margin-top: -7px;
+  border-radius: 50%; background: var(--outline-strong);
+  transition: left 0.2s var(--ease), width 0.2s var(--ease), height 0.2s var(--ease), margin-top 0.2s var(--ease), background-color 0.2s var(--ease);
+}
+.switch input:checked { background: var(--primary); border-color: var(--primary); }
+.switch input:checked::after { left: 22px; width: 22px; height: 22px; margin-top: -11px; background: var(--on-primary); }
+.sheet .row { margin: 12px 0 4px; }
+.sheet .btn-primary { margin-top: 12px; }
+
+/* ---------- Layouts for other shapes ---------- */
+
+/* Landscape phones and wide screens: camera on the left, controls on the right. */
+@media (orientation: landscape) and (min-width: 640px) {
+  .layout { flex-direction: row; align-items: stretch; gap: 16px; padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  .stage { flex: 2.2 1 0; }
+  .panel { flex: 1 1 0; min-width: 260px; max-width: 400px; justify-content: center; }
+  .total { font-size: clamp(2.5rem, 13vh, 5.5rem); }
+}
+
+/* Short screens (phone on its side): tighten everything so nothing scrolls. */
+@media (max-height: 520px) {
+  .appbar { min-height: 52px; }
+  .btn-primary { min-height: 60px; font-size: 1.15rem; }
+  .btn { min-height: 48px; }
+  .result { padding: 10px 16px; }
+  .message { min-height: 2.6em; font-size: 1rem; }
+  .logo-lg { display: none; }
+  .start { gap: 12px; }
+}
+
+/* Short portrait phones: put Repeat and Light beside Scan as icon buttons, so the camera keeps its size. */
+@media (max-height: 720px) and (orientation: portrait) {
+  .controls { display: flex; align-items: stretch; }
+  .controls > .btn-primary { flex: 1; }
+  .controls .row { flex: none; }
+  .controls .row .btn { flex: none; width: 72px; min-height: 72px; padding: 0; }
+  .controls .lbl {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .result { padding: 12px 16px; }
+  .message { min-height: 2.6em; }
+}
+
+/* Tablets held upright: keep the controls a comfortable width. */
+@media (orientation: portrait) and (min-width: 700px) {
+  .panel { width: min(100%, 560px); align-self: center; }
+}
+
+/* Tablets and desktops: more breathing room, larger type. */
+@media (min-width: 900px) {
+  .appbar { min-height: 72px; padding: 0 20px 0 24px; }
+  .layout { padding: 0 24px 24px; gap: 24px; }
+  .result { padding: 32px 28px; }
+  .btn-primary { min-height: 80px; font-size: 1.4rem; }
+  .btn-tonal { min-height: 64px; }
+}
+
+/* Phones in portrait that are very small. */
+@media (max-width: 360px) {
+  .btn { padding: 0 14px; font-size: 1rem; }
+  .brand-name { font-size: 1.15rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+  .btn:active { transform: none; }
+}

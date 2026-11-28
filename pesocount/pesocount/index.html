@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f8f9fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#131314" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="Offline banknote detection and total amount announcement for visually impaired Filipinos.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <title>PesoCount</title>
+  <link rel="stylesheet" href="styles.css">
+  <script>
+    // Apply the saved theme before first paint so the page doesn't flash the wrong colors.
+    try { var t = JSON.parse(localStorage.getItem("pc_theme")); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+</head>
+<body>
+
+  <!-- Start screen: a tap is required so the browser allows camera and speech -->
+  <main id="start" class="start">
+    <div class="logo logo-lg" aria-hidden="true">&#8369;</div>
+    <h1>PesoCount</h1>
+    <p class="lead">Lay your bills flat, point the camera, and hear the total.</p>
+
+    <button id="startBtn" class="btn btn-primary" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
+      Start
+    </button>
+
+    <ul class="tips">
+      <li>Keep bills flat and apart from each other.</li>
+      <li>Hold the phone steady until you hear the total.</li>
+      <li>Press <strong>Scan now</strong> to hear it right away.</li>
+    </ul>
+    <p class="note">Works offline after the first load. Camera images stay on your phone.</p>
+  </main>
+
+  <!-- Main screen -->
+  <div id="app" class="app" hidden>
+    <header class="appbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">&#8369;</span>
+        <span class="brand-name">PesoCount</span>
+      </div>
+      <div class="appbar-actions">
+        <button id="langBtn" class="chip" type="button" aria-label="Voice language">EN</button>
+        <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.488.488 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="banner" class="banner" hidden></div>
+
+    <main class="layout">
+      <section id="stage" class="stage" aria-label="Camera view">
+        <div id="frame" class="frame">
+          <video id="video" playsinline muted autoplay></video>
+          <canvas id="overlay"></canvas>
+          <div class="viewfinder" aria-hidden="true"></div>
+          <div id="meta" class="meta-pill"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="result" aria-label="Result">
+          <div id="total" class="total idle" aria-hidden="true">&mdash;</div>
+          <div id="message" class="message">Starting&hellip;</div>
+          <!-- Screen reader mode speaks this. In app-voice mode it is silenced (aria-live off). -->
+          <div id="live" class="sr-only" aria-live="off" role="status"></div>
+        </div>
+
+        <div class="controls">
+          <button id="scan" class="btn btn-primary" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
+            Scan now
+          </button>
+          <div class="row">
+            <button id="repeat" class="btn btn-tonal" type="button" aria-label="Repeat">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+              <span class="lbl">Repeat</span>
+            </button>
+            <button id="torch" class="btn btn-tonal" type="button" aria-label="Light" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>
+              <span class="lbl">Light</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="settings" class="settings" aria-labelledby="settingsTitle">
+    <form method="dialog" class="sheet">
+      <h2 id="settingsTitle">Settings</h2>
+
+      <label class="field">
+        <span>Voice language</span>
+        <select id="langSelect">
+          <option value="en">English</option>
+          <option value="fil">Filipino</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span>Who speaks</span>
+        <select id="voiceSelect">
+          <option value="app">App voice</option>
+          <option value="reader">My screen reader (TalkBack or VoiceOver)</option>
+        </select>
+      </label>
+
+      <label class="field">
+        <span>Appearance</span>
+        <select id="themeSelect">
+          <option value="auto">Match my device</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+
+      <label class="switch">
+        <span>Announce automatically when bills are steady</span>
+        <input type="checkbox" id="autoToggle" role="switch">
+      </label>
+      <label class="switch">
+        <span>Show boxes on the camera view</span>
+        <input type="checkbox" id="boxToggle" role="switch">
+      </label>
+
+      <div class="row">
+        <button id="exportBtn" type="button" class="btn btn-outline">Export log (CSV)</button>
+        <button id="clearBtn" type="button" class="btn btn-outline">Clear log</button>
+      </div>
+      <p id="logInfo" class="note"></p>
+      <p id="offlineInfo" class="note"></p>
+      <p class="note">PesoCount <span id="ver"></span></p>
+
+      <button class="btn btn-primary" value="close">Done</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
