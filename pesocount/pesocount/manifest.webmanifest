@@ -1,6 +1,6 @@
 {
-  "name": "PesoCount",
-  "short_name": "PesoCount",
+  "name": "Peso Visual",
+  "short_name": "Peso Visual",
   "description": "Offline banknote detection and total amount announcement for visually impaired Filipinos.",
   "start_url": "./index.html",
   "scope": "./",

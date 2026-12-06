@@ -1,6 +1,24 @@
 // Detection helpers for YOLOv8 / YOLO11 ONNX models.
 // Pure functions (no DOM) so they can be unit tested in Node.
 
+/**
+ * Read the class names that Ultralytics stores inside an exported ONNX file (metadata "names":
+ * "{0: '1000_Pesos', 1: '100_Pesos', ...}"). Returns an array, or null when the file has none.
+ * It sits at the end of the file, so only the last bytes are searched first.
+ */
+export function parseModelNames(bytes) {
+  const dec = new TextDecoder("latin1");
+  const text = (from) => dec.decode(bytes.subarray(from));
+  for (const from of [Math.max(0, bytes.length - 32768), 0]) {
+    const m = /\{\s*0\s*:\s*['"][^}]*\}/.exec(text(from));
+    if (!m) continue;
+    const out = [];
+    for (const e of m[0].matchAll(/(\d+)\s*:\s*(?:'([^']*)'|"([^"]*)")/g)) out[+e[1]] = e[2] ?? e[3];
+    if (out.length && out.every((n) => typeof n === "string")) return out;
+  }
+  return null;
+}
+
 /** Compute letterbox scale and padding to fit a (w x h) frame into a square of `size`. */
 export function letterboxParams(w, h, size) {
   const scale = Math.min(size / w, size / h);
@@ -113,10 +131,14 @@ export class Detector {
 
   async load(modelUrl) {
     const buf = await (await fetch(modelUrl)).arrayBuffer();
+    this.modelNames = parseModelNames(new Uint8Array(buf));
     this.session = await this.ort.InferenceSession.create(buf, {
       executionProviders: ["wasm"],
     });
-    const size = this.config.inputSize;
+    // The model file knows its own input size. Trust it over config.js so a 416/640 mix-up can't break detection.
+    const dim = this.session.inputMetadata?.[0]?.shape?.[2];
+    this.inputSize = typeof dim === "number" && dim > 0 ? dim : this.config.inputSize;
+    const size = this.inputSize;
     this.canvas = new OffscreenCanvas(size, size);
     this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
     // The first run compiles the model's kernels and is much slower than the rest. Do it now, not on the first camera frame.
@@ -128,7 +150,7 @@ export class Detector {
 
   /** Run detection on a video/canvas element. Returns { dets, ms }. */
   async detect(source, frameW, frameH) {
-    const size = this.config.inputSize;
+    const size = this.inputSize || this.config.inputSize;
     const lb = letterboxParams(frameW, frameH, size);
     const t0 = performance.now();
 

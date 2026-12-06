@@ -29,11 +29,6 @@
       "name": "50_Pesos",
       "value": 50,
       "type": "bill"
-    },
-    {
-      "name": "Polymer_1000_Pesos",
-      "value": 1000,
-      "type": "bill"
     }
   ]
 }

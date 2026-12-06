@@ -1,9 +1,11 @@
 // Run with: node tests/test.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { CONFIG } from "../config.js";
-import { letterboxParams, decodeYolo, nms, iou, lightStats } from "../detect.js";
-import { analyze, Tracker, resultText, guidanceText, classifyLight, LightMonitor } from "../logic.js";
+import { letterboxParams, decodeYolo, nms, iou, lightStats, parseModelNames } from "../detect.js";
+import { classify, attachGestures, GESTURE } from "../gestures.js";
+import { amountClips, resultClips, guidanceClips, tallyClips, allClipNames } from "../audio.js";
+import { analyze, Tracker, resultText, guidanceText, classifyLight, LightMonitor, reconcileLabels, STRINGS } from "../logic.js";
 
 const labels = JSON.parse(readFileSync(new URL("../model/labels.json", import.meta.url))).classes;
 let passed = 0;
@@ -85,7 +87,7 @@ test("analyze: nothing -> none", () => {
   assert.equal(analyze([], W, H, labels, CONFIG).state, "none");
 });
 test("analyze: bill touching frame edge -> edge", () => {
-  assert.equal(analyze([box(100, 360, 400, 180, i100, 0.95)], W, H, labels, CONFIG).state, "edge");
+  assert.equal(analyze([box(100, 360, 400, 180, i100, 0.85)], W, H, labels, CONFIG).state, "edge");
 });
 test("analyze: overlapping bills -> overlap", () => {
   const r = analyze([box(500, 360, 400, 180, i100, 0.95), box(620, 380, 400, 180, i50, 0.9)], W, H, labels, CONFIG);
@@ -105,12 +107,15 @@ test("analyze: same bills give the same key regardless of order", () => {
 });
 
 // ---------- logic.js: tracker ----------
-const okResult = (dets) => analyze(dets, W, H, labels, CONFIG);
+// timing off, so these tests count frames only
+const TC = { ...CONFIG, stableMs: 0, unlockMs: 0, graceFrames: 0, fastScore: 2, edgeConfidence: 2 };
+const STRICT = { ...CONFIG, edgeConfidence: 2 };   // the old rule: any bill touching the edge is cut off
+const okResult = (dets) => analyze(dets, W, H, labels, STRICT);
 const twoBills = () => okResult([box(350, 360, 400, 180, i100, 0.95), box(900, 360, 400, 180, i50, 0.9)]);
 const nothing = () => okResult([]);
 
 test("tracker: announces after 3 stable frames, once only", () => {
-  const t = new Tracker(CONFIG);
+  const t = new Tracker(TC);
   assert.equal(t.update(twoBills(), 0), null);
   assert.equal(t.update(twoBills(), 150), null);
   const ev = t.update(twoBills(), 300);
@@ -118,13 +123,13 @@ test("tracker: announces after 3 stable frames, once only", () => {
   for (let i = 0; i < 20; i++) assert.equal(t.update(twoBills(), 450 + i * 150), null);
 });
 test("tracker: a flickering result is not announced", () => {
-  const t = new Tracker(CONFIG);
+  const t = new Tracker(TC);
   const one = () => okResult([box(350, 360, 400, 180, i100, 0.95)]);
   const evs = [t.update(twoBills(), 0), t.update(one(), 150), t.update(twoBills(), 300), t.update(one(), 450)];
   assert.ok(evs.every((e) => e === null));
 });
 test("tracker: re-announces after the bills are removed and new ones shown", () => {
-  const t = new Tracker(CONFIG);
+  const t = new Tracker(TC);
   [0, 150, 300].forEach((x) => t.update(twoBills(), x));
   t.update(nothing(), 450); t.update(nothing(), 600);
   const thousand = () => okResult([box(640, 360, 400, 180, i1000, 0.95)]);
@@ -133,26 +138,209 @@ test("tracker: re-announces after the bills are removed and new ones shown", () 
   assert.equal(ev.type, "result"); assert.equal(ev.result.total, 1000);
 });
 test("tracker: guidance is rate-limited and does not interrupt a locked result", () => {
-  const t = new Tracker(CONFIG);
+  const t = new Tracker(TC);
   const edge = () => okResult([box(100, 360, 400, 180, i100, 0.95)]);
   assert.equal(t.update(edge(), 0).type, "guidance");
   assert.equal(t.update(edge(), 150), null);            // inside cooldown
   assert.equal(t.update(edge(), 3600).type, "guidance"); // after cooldown
-  const t2 = new Tracker(CONFIG);
+  const t2 = new Tracker(TC);
   [0, 150, 300].forEach((x) => t2.update(twoBills(), x));
   assert.equal(t2.update(edge(), 5000), null);          // result already announced
 });
 test("tracker: 'none' guidance only after a long idle period", () => {
-  const t = new Tracker(CONFIG);
+  const t = new Tracker(TC);
   assert.equal(t.update(nothing(), 0), null);
   assert.equal(t.update(nothing(), 3000), null);
   assert.equal(t.update(nothing(), 6100).state, "none");
   assert.equal(t.update(nothing(), 7000), null);
 });
 test("tracker.manual: answers immediately", () => {
-  const t = new Tracker(CONFIG);
+  const t = new Tracker(TC);
   assert.equal(t.manual(twoBills()).type, "result");
   assert.equal(t.manual(okResult([box(100, 360, 400, 180, i100, 0.95)])).state, "edge");
+});
+
+test("tracker: also needs the result to stay steady for stableMs", () => {
+  const t = new Tracker({ ...TC, stableMs: 1500 });
+  assert.equal(t.update(twoBills(), 0), null);
+  assert.equal(t.update(twoBills(), 150), null);
+  assert.equal(t.update(twoBills(), 300), null);       // 3 frames, but only 0.3 s
+  assert.equal(t.update(twoBills(), 1400), null);
+  assert.equal(t.update(twoBills(), 1500).type, "result");
+});
+test("tracker: a clear result is not announced if it flickers away before stableMs", () => {
+  const t = new Tracker({ ...TC, stableMs: 1500 });
+  const edge = () => okResult([box(100, 360, 400, 180, i100, 0.95)]);
+  [0, 150, 300].forEach((x) => t.update(twoBills(), x));
+  t.update(edge(), 1000);                              // breaks the run
+  assert.equal(t.update(twoBills(), 1500), null);
+  assert.equal(t.update(twoBills(), 2000), null);
+  assert.equal(t.update(twoBills(), 3000).type, "result");
+});
+test("tracker: an unclear picture for unlockMs releases the lock so the same value is announced again", () => {
+  const t = new Tracker({ ...TC, unlockMs: 2500 });
+  const edge = () => okResult([box(100, 360, 400, 180, i100, 0.95)]);
+  [0, 150, 300].forEach((x) => t.update(twoBills(), x));      // announced and locked
+  t.update(edge(), 1000); t.update(edge(), 2000);
+  assert.equal(t.update(twoBills(), 2100), null);             // too soon: still locked, back to the same bills
+  t.update(edge(), 3000); t.update(edge(), 6000);             // unclear for over 2.5 s: unlocked
+  [6100, 6250].forEach((x) => t.update(twoBills(), x));
+  assert.equal(t.update(twoBills(), 6400).type, "result");
+});
+
+// ---------- cut-off bills and noise ----------
+test("a faint random object at the edge does not block the bills in front", () => {
+  const r = okResult([box(350, 360, 400, 180, i100, 0.95), box(900, 360, 400, 180, i50, 0.9), box(20, 360, 120, 100, i1000, 0.35)]);
+  assert.equal(r.state, "ok"); assert.equal(r.total, 150); assert.equal(r.partial, 0);
+});
+test("a tiny faint detection is ignored, a bill-sized faint one still makes it 'unsure'", () => {
+  assert.equal(okResult([box(350, 360, 400, 180, i100, 0.95), box(900, 300, 30, 20, i50, 0.55)]).state, "ok");
+  assert.equal(okResult([box(350, 360, 400, 180, i100, 0.95), box(900, 360, 400, 180, i50, 0.55)]).state, "unsure");
+});
+test("a confident cut-off bill does not hide the complete ones: 'at least' plus a warning", () => {
+  const r = okResult([box(350, 360, 400, 180, i100, 0.95), box(900, 360, 400, 180, i50, 0.9), box(1240, 360, 200, 180, i1000, 0.92)]);
+  assert.equal(r.state, "ok"); assert.equal(r.total, 150); assert.equal(r.partial, 1);
+  assert.match(resultText(r, labels, "en"), /^At least 150 pesos\. .*Another bill is cut off\. Move the bill to the left\.$/);
+  assert.match(resultText(r, labels, "fil"), /^Hindi bababa sa 150 piso\./);
+  assert.notEqual(r.key, twoBills().key);                       // a changed picture is announced again
+});
+test("a single complete bill plus a cut-off one", () => {
+  const r = okResult([box(350, 360, 400, 180, i100, 0.95), box(1240, 360, 200, 180, i1000, 0.92)]);
+  assert.equal(resultText(r, labels, "en"), "At least 100 pesos. Another bill is cut off. Move the bill to the left.");
+});
+test("only a cut-off bill in view still says 'edge'; overlap still blocks", () => {
+  assert.equal(okResult([box(1240, 360, 200, 180, i1000, 0.92)]).state, "edge");
+  assert.equal(okResult([box(350, 360, 400, 180, i100, 0.95), box(420, 360, 400, 180, i50, 0.9)]).state, "overlap");
+});
+
+// ---------- less hassle: confident edge bills, shaky hands, fast path ----------
+test("a bill touching the edge counts when the model is very sure, and is 'cut off' when it is only fairly sure", () => {
+  const sure = analyze([box(1240, 360, 200, 180, i1000, 0.95)], W, H, labels, CONFIG);
+  assert.equal(sure.state, "ok"); assert.equal(sure.total, 1000); assert.equal(sure.partial, 0);
+  const fair = analyze([box(1240, 360, 200, 180, i1000, 0.85)], W, H, labels, CONFIG);
+  assert.equal(fair.state, "edge"); assert.equal(fair.partial, 1);
+});
+test("tracker: one or two shaky frames do not restart the hold", () => {
+  const t = new Tracker({ ...TC, graceFrames: 2 });
+  const edge = () => okResult([box(100, 360, 400, 180, i100, 0.95)]);
+  assert.equal(t.update(twoBills(), 0), null);
+  assert.equal(t.update(twoBills(), 100), null);
+  assert.equal(t.update(edge(), 200), null);        // shaky frame, forgiven
+  assert.equal(t.update(nothing(), 300), null);     // dropout, forgiven
+  assert.equal(t.update(twoBills(), 400).type, "result");
+  const strict = new Tracker({ ...TC, graceFrames: 0 });   // without forgiveness the same sequence needs a fresh start
+  [0, 100].forEach((x) => strict.update(twoBills(), x)); strict.update(edge(), 200); strict.update(nothing(), 300);
+  assert.equal(strict.update(twoBills(), 400), null);
+});
+test("tracker: three bad frames in a row do restart the hold, and a changed picture is not announced early", () => {
+  const t = new Tracker({ ...TC, graceFrames: 2 });
+  const edge = () => okResult([box(100, 360, 400, 180, i100, 0.95)]);
+  [0, 100].forEach((x) => t.update(twoBills(), x));
+  [200, 300, 400].forEach((x) => t.update(edge(), x));
+  assert.equal(t.update(twoBills(), 500), null);
+  const one = () => okResult([box(640, 360, 400, 180, i100, 0.95)]);
+  const u = new Tracker({ ...TC, graceFrames: 2 });
+  [0, 100].forEach((x) => u.update(twoBills(), x));
+  assert.equal(u.update(one(), 200), null);          // a one-off different reading is ignored...
+  assert.equal(u.update(twoBills(), 300).type, "result");
+});
+test("tracker: very confident bills are announced after the short hold", () => {
+  const t = new Tracker({ ...TC, stableMs: 1500, fastScore: 0.92, fastFrames: 2, fastMs: 700 });
+  assert.equal(t.update(twoBills(), 0), null);        // scores 0.95 and 0.9: the lower one is under fastScore
+  const sure = () => okResult([box(350, 360, 400, 180, i100, 0.96), box(900, 360, 400, 180, i50, 0.95)]);
+  const f = new Tracker({ ...TC, stableMs: 1500, fastScore: 0.92, fastFrames: 2, fastMs: 700 });
+  assert.equal(f.update(sure(), 0), null);
+  assert.equal(f.update(sure(), 400), null);
+  assert.equal(f.update(sure(), 750).type, "result");  // 0.75 s, no need to wait 1.5 s
+});
+
+// ---------- which way to move ----------
+const ana = (dets) => analyze(dets, W, H, labels, CONFIG);
+test("edgeMoves: a bill cut off at an edge must move the OTHER way", () => {
+  assert.deepEqual(ana([box(100, 360, 400, 180, i100, 0.85)]).dirs, ["right"]);          // cut at the left edge
+  assert.deepEqual(ana([box(1200, 360, 400, 180, i100, 0.85)]).dirs, ["left"]);          // cut at the right edge
+  assert.deepEqual(ana([box(640, 60, 400, 180, i100, 0.85)]).dirs, ["down"]);            // cut at the top
+  assert.deepEqual(ana([box(640, 680, 400, 180, i100, 0.85)]).dirs, ["up"]);             // cut at the bottom
+  assert.deepEqual(ana([box(100, 60, 400, 180, i100, 0.85)]).dirs, ["right", "down"]);   // top-left corner
+});
+test("edgeMoves: a bill that is too big for the picture gets the general message, no direction", () => {
+  const r = ana([box(640, 360, 1400, 180, i100, 0.85)]);
+  assert.equal(r.state, "edge"); assert.deepEqual(r.dirs, []);
+});
+test("an unsure detection touching the edge gives directions instead of 'unsure'", () => {
+  const r = ana([box(100, 360, 400, 180, i100, 0.55)]);
+  assert.equal(r.state, "edge"); assert.deepEqual(r.dirs, ["right"]);
+  assert.equal(ana([box(640, 360, 400, 180, i100, 0.55)]).state, "unsure");   // not at the edge: still 'unsure'
+});
+test("guidanceText and guidanceClips say which way, in both languages", () => {
+  assert.equal(guidanceText("edge", "en", ["right"]), "Move the bill to the right.");
+  assert.equal(guidanceText("edge", "en", ["right", "down"]), "Move the bill to the right and down.");
+  assert.equal(guidanceText("edge", "fil", ["left", "up"]), "Ilipat ang pera pakaliwa at pataas.");
+  assert.equal(guidanceText("edge", "en", []), STRINGS.en.edge);
+  assert.equal(guidanceText("far", "en", ["right"]), STRINGS.en.far);
+  assert.deepEqual(guidanceClips("edge", ["right", "down"]), ["move-bill", "dir-right", "and", "dir-down"]);
+  assert.deepEqual(guidanceClips("edge", []), ["guide-edge"]);
+  for (const lang of ["en", "fil"]) {
+    const all = new Set(allClipNames(lang));
+    for (const n of guidanceClips("edge", ["left", "up"])) assert.ok(all.has(n), n);
+  }
+});
+test("a cut-off bill too big for the picture keeps the general 'move farther away' note", () => {
+  const r = ana([box(350, 300, 400, 180, i100, 0.95), box(640, 650, 1400, 120, i1000, 0.85)]);
+  assert.equal(r.state, "ok"); assert.equal(r.partial, 1); assert.deepEqual(r.dirs, []);
+  assert.match(resultText(r, labels, "en"), /Move the phone farther away\.$/);
+  assert.equal(resultClips(r, labels, "fil").at(-1), "cutnote");
+});
+test("tracker: the direction reaches the guidance event and repeats faster than other guidance", () => {
+  const t = new Tracker({ ...TC, guidanceCooldownMs: 3500, dirCooldownMs: 2500 });
+  const left = () => ana([box(100, 360, 400, 180, i100, 0.85)]);
+  const e1 = t.update(left(), 10000);
+  assert.equal(e1.type, "guidance"); assert.deepEqual(e1.dirs, ["right"]);
+  assert.equal(t.update(left(), 11500), null);
+  assert.equal(t.update(left(), 12600).type, "guidance");      // 2.6 s later: allowed (3.5 s would not be)
+});
+
+// ---------- recorded clips ----------
+test("amountClips spells every total with one clip per place", () => {
+  assert.deepEqual(amountClips(20), ["amount-20"]);
+  assert.deepEqual(amountClips(150), ["amount-100", "amount-50"]);
+  assert.deepEqual(amountClips(1550), ["amount-1000", "amount-500", "amount-50"]);
+  assert.deepEqual(amountClips(70), ["amount-70"]);
+  assert.deepEqual(amountClips(2300), ["amount-2000", "amount-300"]);
+  for (const bad of [0, 15, 10000, -20, 12.5, NaN]) assert.equal(amountClips(bad), null);
+});
+test("every reachable total can be spelled, and only with names that allClipNames lists", () => {
+  const all = new Set(allClipNames());
+  for (let t = 10; t <= 9990; t += 10) for (const n of amountClips(t)) assert.ok(all.has(n), n);
+});
+test("resultClips: single bill, several bills, merged values, cut-off note", () => {
+  assert.deepEqual(resultClips(okResult([box(640, 360, 400, 180, i100, 0.95)]), labels), ["amount-100", "pesos"]);
+  const two = resultClips(twoBills(), labels);
+  assert.deepEqual(two.slice(0, 5), ["kabuuan", "amount-100", "amount-50", "pesos", "count-1"]);
+  assert.equal(two.join(" "), "kabuuan amount-100 amount-50 pesos count-1 na amount-100 pesos na bill count-1 na amount-50 pesos na bill");
+  const cut = okResult([box(350, 360, 400, 180, i100, 0.95), box(900, 360, 400, 180, i50, 0.9), box(1240, 360, 200, 180, i1000, 0.92)]);
+  const c = resultClips(cut, labels);
+  assert.equal(c[0], "atleast"); assert.deepEqual(c.slice(-3), ["cutnote-short", "move-bill", "dir-left"]);
+  assert.deepEqual(resultClips(okResult([box(350, 360, 400, 180, i100, 0.95), box(1240, 360, 200, 180, i1000, 0.92)]), labels), ["atleast", "amount-100", "pesos", "cutnote-short", "move-bill", "dir-left"]);
+  assert.deepEqual(guidanceClips("edge"), ["guide-edge"]);
+});
+test("resultClips in English: total, 'bill of' / 'bills of', cut-off note", () => {
+  const en = resultClips(twoBills(), labels, "en");
+  assert.equal(en.join(" "), "total amount-100 amount-50 pesos count-1 bill of amount-100 pesos count-1 bill of amount-50 pesos");
+  const two100 = okResult([box(350, 360, 400, 180, i100, 0.95), box(900, 360, 400, 180, i100, 0.9)]);
+  assert.equal(resultClips(two100, labels, "en").join(" "), "total amount-200 pesos count-2 bills of amount-100 pesos");
+  const cut = okResult([box(350, 360, 400, 180, i100, 0.95), box(900, 360, 400, 180, i50, 0.9), box(1240, 360, 200, 180, i1000, 0.92)]);
+  assert.equal(resultClips(cut, labels, "en")[0], "atleast");
+  assert.deepEqual(resultClips(cut, labels, "en").slice(-3), ["cutnote-short", "move-bill", "dir-left"]);
+});
+test("every clip a result or guidance can ask for is in allClipNames of that language", () => {
+  for (const lang of ["fil", "en"]) {
+    const all = new Set(allClipNames(lang));
+    const results = [twoBills(), okResult([box(640, 360, 400, 180, i100, 0.95)]), okResult([box(350, 360, 400, 180, i100, 0.95), box(900, 360, 400, 180, i100, 0.9), box(1240, 360, 200, 180, i1000, 0.92)])];
+    for (const r of results) for (const n of resultClips(r, labels, lang)) assert.ok(all.has(n), `${lang}: ${n}`);
+    for (const s of ["none", "edge", "overlap", "unsure", "far", "dark", "bright"]) assert.ok(all.has(guidanceClips(s)[0]));
+  }
+  assert.ok(allClipNames("en").includes("bills") && !allClipNames("fil").includes("bills"));
 });
 
 // ---------- spoken text ----------
@@ -219,7 +407,7 @@ test("analyze: bad light explains an empty or unsure picture, but never override
   assert.equal(analyze([box(640, 360, 400, 180, i100, 0.95)], W, H, labels, CONFIG, "dark").state, "ok");
 });
 test("Tracker: speaks lighting guidance once, then waits for the cooldown", () => {
-  const t = new Tracker(CONFIG);
+  const t = new Tracker(TC);
   const dark = () => analyze([], W, H, labels, CONFIG, "dark");
   const first = t.update(dark(), 0);
   assert.deepEqual(first, { type: "guidance", state: "dark" });
@@ -227,7 +415,7 @@ test("Tracker: speaks lighting guidance once, then waits for the cooldown", () =
   assert.equal(t.update(dark(), CONFIG.lightCooldownMs + 10).state, "dark");   // speaks again after the cooldown
 });
 test("Tracker: a bill removed in the dark still resets the 'already announced' lock", () => {
-  const t = new Tracker(CONFIG);
+  const t = new Tracker(TC);
   for (let i = 0; i < 3; i++) t.update(twoBills(), i * 150);          // announced and locked
   t.update(analyze([], W, H, labels, CONFIG, "dark"), 1000);
   t.update(analyze([], W, H, labels, CONFIG, "dark"), 1150);
@@ -236,4 +424,147 @@ test("Tracker: a bill removed in the dark still resets the 'already announced' l
   assert.equal(ev && ev.type, "result");                              // same bills announced again
 });
 
+
+const fakeModel = (txt) => { const b = new Uint8Array(70000); b.set(new TextEncoder().encode(txt), 69000); return b; };
+test("parseModelNames reads Ultralytics metadata from the end of a model file", () => {
+  const names = parseModelNames(fakeModel("\n\x05names\x42{0: '1000_Pesos', 1: '100_Pesos', 2: '20_Pesos'}\x12\x05stride"));
+  assert.deepEqual(names, ["1000_Pesos", "100_Pesos", "20_Pesos"]);
+  assert.equal(parseModelNames(new Uint8Array(1000)), null);
+});
+test("reconcileLabels keeps matching labels and rebuilds stale ones from the model", () => {
+  const model = ["1000_Pesos", "100_Pesos", "200_Pesos", "20_Pesos", "500_Pesos", "50_Pesos"];
+  const stale = [20, 50, 100, 200, 500, 1000].map((v) => ({ name: "php" + v, value: v, type: "bill" }));
+  const r = reconcileLabels(stale, model);
+  assert.equal(r.changed, true);
+  assert.deepEqual(r.labels.map((c) => c.value), [1000, 100, 200, 20, 500, 50]);
+  const ok = reconcileLabels(r.labels, model);
+  assert.equal(ok.changed, false);
+  assert.equal(reconcileLabels(stale, null).changed, false);
+  assert.equal(reconcileLabels(stale, ["a", "b"]).changed, false);
+});
+
+// ---------- one-at-a-time counting ----------
+const OC = { ...TC, oneAtATime: true, tallyGapMs: 1000 };
+const oneBill = (cls = i100, score = 0.95) => okResult([box(640, 360, 400, 180, cls, score)]);
+const feed = (t, r, from, n, step = 100) => { let ev = null; for (let i = 0; i < n; i++) ev = t.update(r, from + i * step) || ev; return ev; };
+
+test("one-at-a-time: counts a bill once, even if a different bill appears without an empty scene in between", () => {
+  const t = new Tracker(OC);
+  const first = feed(t, oneBill(i100), 0, 4);
+  assert.equal(first.type, "result");
+  assert.equal(first.result.total, 100);
+  // someone swaps in a 50 without taking the first away: nothing is counted
+  assert.equal(feed(t, oneBill(i50), 1000, 6), null);
+  assert.equal(t.manual(oneBill(i50)).type, "already");
+});
+test("one-at-a-time: the next bill counts after the scene has been empty long enough", () => {
+  const t = new Tracker(OC);
+  feed(t, oneBill(i100), 0, 4);
+  feed(t, nothing(), 500, 5, 100);                      // empty for only 0.4 s
+  assert.equal(feed(t, oneBill(i100), 1000, 5), null);  // still waiting: it was a flicker, not a new bill
+  feed(t, nothing(), 2000, 15, 100);                    // empty for 1.4 s
+  const second = feed(t, oneBill(i50), 4000, 4);
+  assert.equal(second.type, "result");
+  assert.equal(second.result.total, 50);
+});
+test("one-at-a-time: a cut-off bill is not counted, the user is told which way to move it", () => {
+  const t = new Tracker(OC);
+  const cut = analyze([box(1180, 360, 400, 180, i100, 0.7), box(640, 360, 300, 150, i50, 0.95)], W, H, labels, CONFIG);
+  assert.ok(cut.partial > 0 || cut.state !== "ok");
+  const ev = feed(t, { ...oneBill(i100), partial: 1, dirs: ["left"], key: "x|cut" }, 0, 6, 1000);
+  assert.equal(ev.type, "guidance");
+  assert.equal(ev.state, "edge");
+  assert.deepEqual(ev.dirs, ["left"]);
+  assert.equal(t.waitEmpty, false);   // nothing was counted, so the next frame can still count
+});
+test("one-at-a-time: Scan now counts one bill immediately, and not twice", () => {
+  const t = new Tracker(OC);
+  assert.equal(t.manual(oneBill(i100)).type, "result");
+  assert.equal(t.manual(oneBill(i100)).type, "already");
+});
+test("all-at-once mode is unchanged (no waiting for an empty scene)", () => {
+  const t = new Tracker(TC);
+  feed(t, oneBill(i100), 0, 4);
+  assert.equal(feed(t, oneBill(i50), 1000, 4).type, "result");
+});
+test("tallyClips: first bill alone, later bills with the running total, fil and en", () => {
+  assert.deepEqual(tallyClips(100, 100, "fil"), ["amount-100", "pesos"]);
+  assert.deepEqual(tallyClips(50, 150, "fil"), ["amount-50", "pesos", "kabuuan", "amount-100", "amount-50", "pesos"]);
+  assert.deepEqual(tallyClips(50, 150, "en"), ["amount-50", "pesos", "total", "amount-100", "amount-50", "pesos"]);
+  assert.deepEqual(tallyClips(null, 150, "en"), ["total", "amount-100", "amount-50", "pesos"]);
+  assert.equal(tallyClips(100, 12000, "en"), null);   // too big for the recorded clips: the phone voice reads it
+});
+test("tally clip names are part of the offline set in both languages", () => {
+  for (const lang of ["fil", "en"]) for (const n of ["mode-one", "mode-all", "tally-cleared", "tally-undone"]) assert.ok(allClipNames(lang).includes(n), n);
+  assert.ok(STRINGS.en.tallyCleared && STRINGS.fil.tallyUndone && STRINGS.fil.modeOne && STRINGS.en.modeAll);
+});
+
+// ---------- gestures ----------
+test("gestures: tap, hold, and the four swipes are told apart", () => {
+  assert.equal(classify({ dx: 3, dy: -4, dt: 120 }), "tap");
+  assert.equal(classify({ dx: 0, dy: 0, dt: 900 }), "hold");
+  assert.equal(classify({ dx: 140, dy: 20, dt: 200 }), "right");
+  assert.equal(classify({ dx: -140, dy: -30, dt: 200 }), "left");
+  assert.equal(classify({ dx: 10, dy: -150, dt: 250 }), "up");
+  assert.equal(classify({ dx: -10, dy: 150, dt: 250 }), "down");
+});
+test("gestures: slow drags, short drags and diagonals do nothing", () => {
+  assert.equal(classify({ dx: 140, dy: 0, dt: 1500 }), null);   // too slow
+  assert.equal(classify({ dx: 40, dy: 0, dt: 200 }), null);     // too short, too far for a tap
+  assert.equal(classify({ dx: 100, dy: 90, dt: 200 }), null);   // diagonal
+});
+const fakeTarget = () => {
+  const h = {};
+  return { addEventListener: (n, f) => { h[n] = f; }, setPointerCapture() {}, fire: (n, e = {}) => h[n] && h[n](e) };
+};
+const touch = (t, id, x, y) => t.fire("pointerdown", { pointerId: id, clientX: x, clientY: y });
+const lift = (t, id, x, y) => t.fire("pointerup", { pointerId: id, clientX: x, clientY: y });
+const rig = (g = { ...GESTURE, holdMs: 30 }) => {
+  const t = fakeTarget(), calls = [];
+  attachGestures(t, Object.fromEntries(["tap", "hold", "left", "right", "up", "down"].map((k) => [k, () => calls.push(k)])), g);
+  return { t, calls };
+};
+test("gestures: a tap fires once, and its own click does not fire a second time", () => {
+  const { t, calls } = rig();
+  touch(t, 1, 100, 100); lift(t, 1, 102, 101);
+  t.fire("click");                                   // the click that follows a real tap
+  assert.deepEqual(calls, ["tap"]);
+});
+test("gestures: a click with no touch before it (screen reader, keyboard) counts as a tap", async () => {
+  const { t, calls } = rig();
+  await new Promise((r) => setTimeout(r, 20));
+  t.fire("click");
+  assert.deepEqual(calls, ["tap"]);
+});
+test("gestures: holding fires hold while the finger is down, and lifting does nothing more", async () => {
+  const { t, calls } = rig();
+  touch(t, 1, 100, 100);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(calls, ["hold"]);
+  lift(t, 1, 100, 100);
+  assert.deepEqual(calls, ["hold"]);
+});
+test("gestures: swiping cancels the hold, and a swipe fires its direction only", async () => {
+  const { t, calls } = rig();
+  touch(t, 1, 100, 300);
+  t.fire("pointermove", { pointerId: 1, clientX: 100, clientY: 220 });
+  await new Promise((r) => setTimeout(r, 60));
+  lift(t, 1, 100, 180);
+  assert.deepEqual(calls, ["up"]);
+});
+test("gestures: a second finger cancels everything", () => {
+  const { t, calls } = rig();
+  touch(t, 1, 100, 100); touch(t, 2, 200, 200);
+  lift(t, 2, 200, 200); lift(t, 1, 100, 100);
+  assert.deepEqual(calls, []);
+});
+test("tally restore clip and welcome text mention the gestures", () => {
+  assert.ok(allClipNames("en").includes("tally-restored") && allClipNames("fil").includes("tally-restored"));
+  assert.match(STRINGS.en.welcome, /tap anywhere/i);
+  assert.match(STRINGS.fil.welcome, /kahit saan/i);
+});
+test("audio folders are named like config.audioLangs (a folder called 'eng' is never loaded)", () => {
+  const folders = readdirSync(new URL("../audio/", import.meta.url));
+  assert.deepEqual(folders.filter((f) => !CONFIG.audioLangs.includes(f)), []);
+});
 console.log(`\n${passed} tests passed`);
